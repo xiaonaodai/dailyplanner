@@ -194,7 +194,7 @@ namespace AcrylicBackdropHost
         {
             if (message.Msg == WM_SET_GLASS_PARAMETERS)
             {
-                float translucency = Math.Max(0.0f, Math.Min(100.0f, message.LParam.ToInt32()));
+                float translucency = Math.Max(0L, Math.Min(100L, message.LParam.ToInt64()));
                 currentTranslucency = translucency;
                 ApplyMaterial(translucency);
                 message.Result = IntPtr.Zero;
@@ -202,11 +202,11 @@ namespace AcrylicBackdropHost
             }
 
             int eventId = message.Msg;
-            int powerEvent = message.WParam.ToInt32();
             base.WndProc(ref message);
             if (eventId == 0x007E || eventId == 0x031A || eventId == 0x0320 ||
                 eventId == 0x001A ||
-                (eventId == 0x0218 && (powerEvent == 7 || powerEvent == 18)))
+                (eventId == 0x0218 &&
+                 (message.WParam == new IntPtr(7) || message.WParam == new IntPtr(18))))
                 QueueMaterialRecovery("message 0x" + eventId.ToString("X"));
         }
 
