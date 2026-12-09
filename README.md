@@ -71,6 +71,12 @@ At the end of your day (customizable, default 21:00), a gentle notification invi
 
 ---
 
+## What's new in v1.2.0
+
+- Scroll the task list with your mouse wheel to read long descriptions and reach later tasks.
+- Give each time block a separate title of up to 20 characters. The large heading shows this title, while the list keeps the full description. Existing plans get a short title automatically.
+- In Edit layout, drag a component to move it or drag its bottom-right arrow to resize it. The countdown ring and text scale together. Sizes are saved with your layout.
+
 ## What's new in v1.1.0
 
 - **Rounded Mica & High-transparency glass**: True multi-layer frosted glass combining native C# DWM backdrop hosting, premultiplied alpha text composition, and full mouse hit-testing.
@@ -186,6 +192,12 @@ Released under the [MIT License](LICENSE).
 *安装包开箱即用，无需配置 Python 环境。支持 64 位 Windows 10 与 11（推荐 Windows 11 并开启系统“透明效果”体验圆角毛玻璃）。*
 
 ---
+
+## 1.2.0 更新日志
+
+- 任务列表支持鼠标滚轮，长内容和下方任务都可以滚动查看。
+- 时间段增加独立标题，最多 20 个字符。大字区域显示标题，列表保留完整工作内容，旧计划自动生成短标题。
+- 编辑布局时，拖组件内部移动位置，拖右下角箭头调整大小。倒计时圆环和文字同步缩放，组件大小随布局保存。
 
 ## 1.1.0 更新日志
 

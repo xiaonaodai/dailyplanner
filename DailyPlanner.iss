@@ -1,5 +1,5 @@
 #define MyAppName "DailyPlanner"
-#define MyAppVersion "1.1.3"
+#define MyAppVersion "1.2.0"
 #define MyAppExeName "DailyPlanner.exe"
 
 [Setup]

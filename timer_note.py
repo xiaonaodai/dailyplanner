@@ -41,6 +41,17 @@ DEFAULTS = [
     {"start": "13:30", "end": "15:00", "task": "下午计划", "next": "休息 10 分钟"},
 ]
 
+TITLE_LIMIT = 20
+
+
+def plan_title(plan):
+    value = plan.get("title") or plan.get("task", "")
+    title = " ".join(str(value).split())
+    if len(title) > TITLE_LIMIT:
+        return title[:TITLE_LIMIT - 1] + "\u2026"
+    return title
+
+
 PAPER = "#FFF9D8"
 TOP = "#FFF2BD"
 INK = "#393528"
@@ -218,6 +229,7 @@ class TimerNote:
         self.report_time = "21:00"
         self.report_notified_date = ""
         self.language_var = tk.StringVar(master=self.root, value="zh")
+        self.dial_size = 176
         self.layout_defaults = {
             "clock": [0.05, 0.0, 0.90, 0.06],
             "summary": [0.04, 0.09, 0.55, 0.38],
@@ -275,6 +287,10 @@ class TimerNote:
                         self.saved_window_geometry = [saved_x, saved_y, saved_width, saved_height]
                 except (TypeError, ValueError):
                     pass
+            try:
+                self.dial_size = max(96, min(600, int(saved.get("dial_size", 176))))
+            except (ValueError, TypeError):
+                self.dial_size = 176
             saved_layout = saved.get("layout", {})
             if isinstance(saved_layout, dict):
                 for name, rect in saved_layout.items():
@@ -284,7 +300,7 @@ class TimerNote:
                         x, y, width, height = map(float, rect)
                     except (TypeError, ValueError):
                         continue
-                    width = min(width, {"clock": 0.90, "summary": 0.64, "dial": 0.34, "listbox": 0.90}[name])
+                    width = min(width, 1.0)
                     x = min(x, 1.0 - width)
                     if (0 <= x < 1 and 0 <= y < 1 and width > 0 and 0 < height <= 1
                             and y + height <= 1.001):
@@ -633,13 +649,31 @@ class TimerNote:
             hover_target.bind("<Enter>", self._show_fishing_button)
             hover_target.bind("<Leave>", self._schedule_hide_fishing_button)
         self.dial = tk.Canvas(content, width=176, height=176, bg=PAPER, highlightthickness=0)
-        self.dial.place(relx=self.layout["dial"][0], rely=self.layout["dial"][1], width=176, height=176)
+        self.dial.place(relx=self.layout["dial"][0], rely=self.layout["dial"][1], width=self.dial_size, height=self.dial_size)
+        self.dial.bind("<Configure>", lambda event: self.ring(self.last_fraction))
         self.summary.bind("<Configure>", lambda event: self.task.configure(wraplength=max(120, event.width - 8)))
 
         self.listbox = tk.Frame(content, bg=PAPER)
         self.listbox.place(relx=self.layout["listbox"][0], rely=self.layout["listbox"][1], relwidth=self.layout["listbox"][2], relheight=self.layout["listbox"][3])
+        self.plan_scroll_y = 0
+        self.plan_scroll_remainder = 0
+        self.plan_rows = tk.Frame(self.listbox, bg=PAPER)
+        self.plan_rows.place(x=0, y=0, relwidth=1)
+        self.listbox.bind("<Configure>", self._sync_plan_scroll, add="+")
+        self.plan_rows.bind("<Configure>", self._sync_plan_scroll, add="+")
+        self.root.bind_class("PlannerScroll", "<MouseWheel>", self._scroll_plan_list)
+        self.root.bind_class("PlannerScroll", "<Button-4>",
+                             lambda event: self._scroll_plan_list(event, -48))
+        self.root.bind_class("PlannerScroll", "<Button-5>",
+                             lambda event: self._scroll_plan_list(event, 48))
+        self.listbox.bindtags(("PlannerScroll", *self.listbox.bindtags()))
         self.layout_targets = {"clock": self.clock, "summary": self.summary, "dial": self.dial, "listbox": self.listbox}
         self.layout_styles = {}
+        self.layout_resize_handles = {}
+        for name, target in self.layout_targets.items():
+            handle = tk.Label(target, text="↘", bg=TOP, fg=INK,
+                              font=("Segoe UI", 10), cursor="sizing")
+            self.layout_resize_handles[name] = handle
 
         self.footer_slot = tk.Frame(self.shell, bg=PAPER, height=76)
         self.footer_slot.pack(fill="x", side="bottom")
@@ -855,7 +889,7 @@ class TimerNote:
                            "glass_style": self.glass_style,
                            "language": self.language, "report_time": self.report_time,
                            "report_notified_date": self.report_notified_date,
-                           "layout": self.layout, "window_geometry": geometry},
+                           "layout": self.layout, "dial_size": self.dial_size, "window_geometry": geometry},
                           file, ensure_ascii=False, indent=2)
             with open(LANGUAGE_FILE, "w", encoding="utf-8") as file:
                 file.write(self.language)
@@ -876,11 +910,12 @@ class TimerNote:
         for name, widget in self.layout_targets.items():
             x, y, width, height = self.layout[name]
             if name == "dial":
-                widget.place(relx=x, rely=y, width=176, height=176)
+                widget.place(relx=x, rely=y, width=self.dial_size, height=self.dial_size)
             else:
                 widget.place(relx=x, rely=y, relwidth=width, relheight=height)
 
     def reset_layout(self):
+        self.dial_size = 176
         self.layout = {name: values.copy() for name, values in self.layout_defaults.items()}
         self._place_layout()
         self._schedule_settings_save()
@@ -899,6 +934,8 @@ class TimerNote:
                                             widget.cget("highlightbackground"),
                                             widget.cget("cursor"))
                 widget.configure(highlightthickness=2, highlightbackground=ACCENT, cursor="fleur")
+                self.layout_resize_handles[name].place(relx=1, rely=1, anchor="se", width=20, height=20)
+                self.layout_resize_handles[name].lift()
             return
 
         self.layout_mode = False
@@ -906,6 +943,7 @@ class TimerNote:
         for name, widget in self.layout_targets.items():
             thickness, outline, cursor = self.layout_styles.get(name, (0, PAPER, ""))
             widget.configure(highlightthickness=thickness, highlightbackground=outline, cursor=cursor)
+            self.layout_resize_handles[name].place_forget()
         self.title_label.configure(text="今日计划" if self.language == "zh" else "Today's Plan")
         self.layout_button.configure(text="编辑布局" if self.language == "zh" else "Edit layout")
         self.layout_reset_button.pack_forget()
@@ -922,7 +960,13 @@ class TimerNote:
     def _layout_drag_start(self, event, name):
         if not self.layout_mode:
             return None
-        self.layout_drag = (name, event.x_root, event.y_root, self.layout[name].copy())
+        rect = self.layout[name].copy()
+        resizing = event.widget is self.layout_resize_handles[name]
+        if resizing:
+            target = self.layout_targets[name]
+            rect[2] = target.winfo_width() / max(1, self.content.winfo_width())
+            rect[3] = target.winfo_height() / max(1, self.content.winfo_height())
+        self.layout_drag = (name, event.x_root, event.y_root, rect, resizing)
         return "break"
 
     def _finish_layout_drag(self, event=None):
@@ -933,17 +977,33 @@ class TimerNote:
     def _layout_drag_motion(self, event):
         if not self.layout_mode or not self.layout_drag:
             return None
-        name, start_x, start_y, original = self.layout_drag
+        name, start_x, start_y, original, resizing = self.layout_drag
         width = max(1, self.content.winfo_width())
         height = max(1, self.content.winfo_height())
         widget = self.layout_targets[name]
+        if resizing:
+            minimum_width, minimum_height = {
+                "clock": (180, 32), "summary": (160, 100),
+                "dial": (96, 96), "listbox": (220, 80),
+            }[name]
+            max_width = max(1, (1-original[0])*width)
+            max_height = max(1, (1-original[1])*height)
+            resized_width = min(max_width, max(minimum_width, original[2]*width+event.x_root-start_x))
+            resized_height = min(max_height, max(minimum_height, original[3]*height+event.y_root-start_y))
+            if name == "dial":
+                self.dial_size = max(1, round(min(max_width, max_height, max(resized_width, resized_height))))
+                resized_width = resized_height = self.dial_size
+                widget.place_configure(width=self.dial_size, height=self.dial_size)
+            else:
+                widget.place_configure(relwidth=resized_width/width, relheight=resized_height/height)
+            self.layout[name] = [original[0], original[1], resized_width/width, resized_height/height]
+            return "break"
         item_width = max(original[2], widget.winfo_width() / width)
         item_height = max(original[3], widget.winfo_height() / height)
         x = min(max(0.0, original[0] + (event.x_root - start_x) / width), 1.0 - item_width)
         if name == "listbox":
             # Empty space below the rows can shrink as the list moves down.
-            rows = widget.winfo_children()
-            first_row_height = rows[0].winfo_reqheight() if rows else 32
+            first_row_height = self.list_rows[0][0].winfo_reqheight() if self.list_rows else 32
             item_height = min(original[3], (first_row_height + 4) / height)
         y = min(max(0.0, original[1] + (event.y_root - start_y) / height), 1.0 - item_height)
         region_height = original[3]
@@ -1711,16 +1771,32 @@ class TimerNote:
         self.root.geometry(f"{x:+d}{y:+d}")
         self._schedule_settings_save()
 
+    def _sync_plan_scroll(self, event=None):
+        maximum = max(0, self.plan_rows.winfo_reqheight() - self.listbox.winfo_height())
+        self.plan_scroll_y = min(maximum, max(0, self.plan_scroll_y))
+        self.plan_rows.place_configure(y=-self.plan_scroll_y)
+
+    def _scroll_plan_list(self, event, pixels=None):
+        if self.layout_mode:
+            return "break"
+        if pixels is None:
+            self.plan_scroll_remainder += -event.delta * 48 / 120
+            pixels = int(self.plan_scroll_remainder)
+            self.plan_scroll_remainder -= pixels
+        self.plan_scroll_y += pixels
+        self._sync_plan_scroll()
+        return "break"
+
     def draw_list(self):
         if not hasattr(self, "listbox"):
             return
         signature = tuple((p["start"], p["end"], p["task"]) for p in self.plans)
         if signature != self.list_signature:
-            for child in self.listbox.winfo_children():
+            for child in self.plan_rows.winfo_children():
                 child.destroy()
             self.list_rows = []
             for index, plan in enumerate(self.plans):
-                row = tk.Frame(self.listbox, bg=PAPER, cursor="hand2")
+                row = tk.Frame(self.plan_rows, bg=PAPER, cursor="hand2")
                 row.pack(fill="x")
                 marker = tk.Label(row, text="", width=2, bg=PAPER, fg=ACCENT,
                                   font=(FONT, 10), cursor="hand2")
@@ -1736,13 +1812,16 @@ class TimerNote:
                 name.pack(side="left", fill="x", expand=True, pady=12)
                 name.bind("<Configure>", lambda event: event.widget.configure(
                     wraplength=max(1, event.width - 2 * event.widget.winfo_pixels(event.widget.cget("padx")) - 2)))
-                separator = tk.Frame(self.listbox, bg=LINE, height=1)
+                separator = tk.Frame(self.plan_rows, bg=LINE, height=1)
                 if index < len(self.plans) - 1:
                     separator.pack(fill="x", padx=(32, 4))
                 for widget in (row, marker, time_slot, time_label, name):
                     widget.bind("<Button-1>", lambda event, idx=index: self.handle_plan_click(idx, event))
                 self.list_rows.append((row, marker, time_slot, time_label, name, separator))
+            for widget in (self.plan_rows, *self.walk_widgets(self.plan_rows)):
+                widget.bindtags(("PlannerScroll", *widget.bindtags()))
             self._tag_layout_target("listbox", self.listbox)
+            self.root.after_idle(self._sync_plan_scroll)
             self.list_signature = signature
         now = datetime.now().strftime("%H:%M")
         for index, (plan, widgets) in enumerate(zip(self.plans, self.list_rows)):
@@ -1855,6 +1934,16 @@ class TimerNote:
 
         content = tk.Frame(body, bg=PAPER)
         content.pack(side="left", fill="both", expand=True)
+        tk.Label(content, text="标题（最多 20 个字符）" if self.language == "zh"
+                 else "Title (up to 20 characters)",
+                 bg=PAPER, fg=INK, font=(FONT, 11, "bold")).pack(anchor="w", pady=(0, 6))
+        title_var = tk.StringVar(master=win, value=plan_title(old))
+        valid_title = win.register(
+            lambda value: len(value) <= TITLE_LIMIT and "\n" not in value and "\r" not in value)
+        title_entry = tk.Entry(content, textvariable=title_var, font=(FONT, 12),
+                               bg=WHITE, fg=INK, relief="flat", validate="key",
+                               validatecommand=(valid_title, "%P"))
+        title_entry.pack(fill="x", ipady=6, pady=(0, 14))
         task_header = tk.Frame(content, bg=PAPER)
         task_header.pack(fill="x", pady=(0, 6))
         tk.Label(task_header, text="工作内容" if self.language == "zh" else "Description",
@@ -1904,9 +1993,13 @@ class TimerNote:
         def commit():
             start = f"{sh.get():02d}:{sm.get():02d}"
             end = f"{eh.get():02d}:{em.get():02d}"
+            title_value = title_var.get().strip()
             task_value = task.get("1.0", "end-1c").strip()
             next_value = next_text.get("1.0", "end-1c").strip()
             errors = []
+            if not title_value or len(title_value) > TITLE_LIMIT:
+                errors.append("请填写 1 至 20 个字符的标题。" if self.language == "zh"
+                              else "Please enter a title of 1 to 20 characters.")
             if not task_value:
                 errors.append("工作内容还没有填写。" if self.language == "zh" else "Please enter the work description.")
             if not next_value:
@@ -1917,14 +2010,16 @@ class TimerNote:
             if errors:
                 messagebox.showerror("无法保存" if self.language == "zh" else "Can't save",
                                      "\n".join(errors), parent=win)
-                if not task_value:
+                if not title_value or len(title_value) > TITLE_LIMIT:
+                    title_entry.focus_set()
+                elif not task_value:
                     task.focus_set()
                 elif not next_value:
                     next_text.focus_set()
                 else:
                     eh.focus_set()
                 return
-            item = {"start": start, "end": end, "task": task_value, "next": next_value,
+            item = {"start": start, "end": end, "title": title_value, "task": task_value, "next": next_value,
                     "kind": kind_var.get()}
             if index is None:
                 self.plans.append(item)
@@ -1954,9 +2049,15 @@ class TimerNote:
                                           font=(FONT, 9), fill=MUTED)
             self.dial_items = (image, timer, label)
         image, timer, label = self.dial_items
+        dial_pixels = max(1, min(self.dial.winfo_width(), self.dial.winfo_height()))
+        factor = dial_pixels / 176
+        self.dial.coords(timer, 88*factor, 71*factor)
+        self.dial.coords(label, 88*factor, 108*factor)
+        self.dial.itemconfigure(timer, font=("Segoe UI", max(7, round(14*factor)), "bold"))
+        self.dial.itemconfigure(label, font=(FONT, max(6, round(9*factor))))
         self.last_fraction = fraction
         visual_fraction = fraction
-        visual_key = (self.task.cget("text"), self.remaining.split(":", 1)[0])
+        visual_key = (self.task.cget("text"), self.remaining.split(":", 1)[0], dial_pixels)
         if visual_key != self.last_ring_visual:
             try:
                 from PIL import Image, ImageDraw, ImageTk
@@ -1969,7 +2070,7 @@ class TimerNote:
                 if visual_fraction > 0:
                     draw.arc(bounds, start=270, end=270 + 360 * visual_fraction,
                              fill=ACCENT, width=5 * scale)
-                raster = raster.resize((176, 176), Image.Resampling.LANCZOS)
+                raster = raster.resize((dial_pixels, dial_pixels), Image.Resampling.LANCZOS)
                 self.ring_photo = ImageTk.PhotoImage(raster, master=self.root)
                 self.dial.itemconfigure(image, image=self.ring_photo)
             except ImportError:
@@ -1980,6 +2081,9 @@ class TimerNote:
                     self.ring_fallback_items = (track, arc)
                     self.dial.tag_raise(timer)
                     self.dial.tag_raise(label)
+                for ring_item in self.ring_fallback_items:
+                    self.dial.coords(ring_item, 12*factor, 12*factor, 164*factor, 164*factor)
+                    self.dial.itemconfigure(ring_item, width=max(1, round(5*factor)))
                 self.dial.itemconfigure(self.ring_fallback_items[1], extent=-360 * visual_fraction)
             self.last_ring_visual = visual_key
         self.dial.itemconfigure(timer, text=self.remaining)
@@ -2022,14 +2126,14 @@ class TimerNote:
             else:
                 self.state.config(text=("● 摸鱼中" if self.fishing else "● 正在进行") if self.language == "zh"
                                   else ("● Goofing off" if self.fishing else "● In progress"), fg=ACCENT)
-            self.task.config(text=active["task"])
+            self.task.config(text=plan_title(active))
             self.period.config(text=f'{active["start"]} – {active["end"]}')
             self._update_fishing_button(active)
         else:
             upcoming = next((p for p in self.plans if p["start"] > minute), None)
             if upcoming:
                 self.state.config(text="○ 等待下一段" if self.language == "zh" else "○ Up next", fg=MUTED)
-                self.task.config(text=upcoming["task"])
+                self.task.config(text=plan_title(upcoming))
                 self.period.config(text=f'{upcoming["start"]} – {upcoming["end"]}')
             else:
                 self.state.config(text="✓ 今日计划已完成" if self.language == "zh" else "✓ Today's plan is complete",

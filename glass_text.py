@@ -119,19 +119,24 @@ class GlassText:
                 if len(item)==2:
                     draw.line((l,t,r,t),fill="#89929b")
                 elif len(item)==4:
-                    box = (l+12,t+12,l+164,t+164)
-                    draw.ellipse(box,outline="#90989d",width=5)
+                    factor = min(r-l, b-t) / 176
+                    stroke = max(1, round(5*factor))
+                    box = (l+12*factor,t+12*factor,l+164*factor,t+164*factor)
+                    draw.ellipse(box,outline="#90989d",width=stroke)
                     if item[3]>0:
-                        draw.arc(box,270,270+360*item[3],fill="#a66b1c",width=5)
+                        draw.arc(box,270,270+360*item[3],fill="#a66b1c",width=stroke)
                     for label,offset,pt,bold in ((item[2],71,14,True),("剩余" if app.language=="zh" else "Left",108,9,False)):
-                        draw.text((l+88,t+offset),label,font=font(round(root.winfo_fpixels("1p")*pt),bold),fill="#20252b",anchor="mm")
+                        draw.text((l+88*factor,t+offset*factor),label,font=font(max(1,round(root.winfo_fpixels("1p")*pt*factor)),bold),fill="#20252b",anchor="mm")
                 else:
                     f = font(item[2],item[3],item[7] if value.isascii() or all(ch in "0123456789: –" for ch in value) else "")
                     align = item[5]
                     surface = Image.new("RGBA",(r-l,b-t))
                     ctx = ImageDraw.Draw(surface)
                     anchor = "lm" if "w" in align else "rm" if "e" in align else "mm"
-                    px = item[6] if anchor=="lm" else r-l-item[6] if anchor=="rm" else (r-l)//2
+                    original_left, original_top, original_right, original_bottom = item[10]
+                    text_width = original_right - original_left
+                    px = original_left-l + (item[6] if anchor=="lm" else text_width-item[6] if anchor=="rm" else text_width//2)
+                    py = original_top-t + (original_bottom-original_top)//2
                     if item[9] > 0:
                         left, top, right, bottom = item[10]
                         width_limit = max(1, min(item[9], right-left-2*item[6]))
@@ -163,12 +168,12 @@ class GlassText:
                         side = max(8, round(item[2] * 0.7))
                         span = side + ctx.textlength(value, font=f)
                         left = round(px - {"lm": 0, "mm": span / 2, "rm": span}[anchor])
-                        mid = (b-t)//2
+                        mid = py
                         ctx.line([(left, mid), (left+side//3, mid+side//3),
                                   (left+side-1, mid-side//3)],
                                  fill=item[4], width=max(2, side//7))
                         px, anchor = left + side, "lm"
-                    ctx.text((px,(b-t)//2),value,font=f,fill=item[4],anchor=anchor)
+                    ctx.text((px,py),value,font=f,fill=item[4],anchor=anchor)
                     img.alpha_composite(surface,(l,t))
             self._present(img,x,y)
             self.signature = sig
